@@ -1,6 +1,7 @@
 
 const app = require('./src/app');
 require("dotenv").config();
+const cors = require('cors')
 const ConnectDB = require('./src/config/db');
 const { ConnectRedis } = require("./src/config/redis")
 const http = require("http")
@@ -8,7 +9,10 @@ const { Server } = require("socket.io");
 
 const httpServer = http.createServer(app)
 
-const io = new Server(httpServer)
+const io = new Server(httpServer, {
+    cors: process.env.CLIENT_ORIGIN,
+    credentials: true
+})
 io.on('connection', (socket) => {
     console.log("socket connected", socket.id);
 
