@@ -1,5 +1,8 @@
 
-const app = require('./src/app')
+const app = require('./src/app');
+require("dotenv").config();
+const ConnectDB = require('./src/config/db');
+const { ConnectRedis } = require("./src/config/redis")
 const http = require("http")
 const { Server } = require("socket.io");
 
@@ -11,7 +14,7 @@ io.on('connection', (socket) => {
 
 
     socket.on("ping:server", (payload, ack) => {
-        console.log("reveived pingL:", payload);
+        console.log("reveived ping:", payload);
 
         if (typeof ack === "function") {
             ack({
@@ -29,9 +32,21 @@ io.on('connection', (socket) => {
     })
 })
 
-httpServer.listen(3000, () => {
-    console.log("server is running on 3000");
 
-})
+const startserver = async () => {
+    try {
+        await ConnectDB()
+        await ConnectRedis()
+
+        httpServer.listen(3000, () => {
+            console.log("server is running on 3000");
+
+        })
+    } catch (error) {
+        console.log("sever connection failed");
+    }
+}
+
+startserver()
 
 
