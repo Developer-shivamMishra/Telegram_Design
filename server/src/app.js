@@ -1,8 +1,9 @@
 const express = require("express");
 const app = express();
-const dotenv = require('dotenv')
-const cors = require('cors')
-dotenv.config()
+const cors = require('cors');
+const { default: mongoose } = require("mongoose");
+const { redisClient } = require("./config/redis");
+
 
 
 app.use(express.json());
@@ -12,9 +13,13 @@ app.use(cors({
 }))
 
 app.get('/api/health', (req, res) => {
-    return res.json({
+    const mongo = mongoose.connection.readyState === 1;
+    const redis = redisClient.isReady;
+
+    return res.status(mongo && redis ? 200 : 503).json({
+        success: true,
         message: "OK",
-        status: true
+        mongo, redis
     })
 })
 
