@@ -153,3 +153,89 @@ Q: Why did two browser tabs get two different socket.ids?
 A: Each tab opens its own WebSocket tunnel. Later, we put all tabs of the same user into one room (user:<userId>) — that is how Telegram syncs messages across phone, laptop, and browser tabs simultaneously.
 
 
+LEARNING NOTES (PHASE 2 — PHONE + OTP AUTH, REDIS TTL, COOKIES & SOCKET AUTH)
+=============================================================================
+
+1. Redis TTL & OTP Flow
+-----------------------
+
+Q: Why store OTP codes in Redis instead of MongoDB?
+A: An OTP only lives for 5 minutes and is used once. Storing it in Redis with { EX: 300 } (Time-To-Live) means Redis automatically deletes expired OTPs from RAM — zero database clutter, faster lookups, and no cleanup cron job needed.
+
+Q: Why do we call redisClient.del("otp:" + phone) right after verifying the OTP?
+A: To make the OTP strictly one-time use. Without deleting it, someone could replay the same OTP for the remaining 5 minutes.
+
+Q: How can you inspect a live OTP countdown inside Redis?
+A: Run: docker exec -it telegram-redis redis-cli TTL otp:<phone>
+It returns remaining seconds (e.g. 287), or -2 once expired/deleted.
+
+
+2. MongoDB User Model & Find-or-Create
+--------------------------------------
+
+Q: Why does Telegram NOT have separate "Sign Up" and "Log In" endpoints?
+A: Both are handled in one verify-otp route using the "find-or-create" pattern:
+- UserModel.findOne({ phone }) checks if the user already exists (returning user -> isNew: false).
+- If not found, UserModel.create({ phone }) creates a new user document (first-time user -> isNew: true) so the frontend knows to show the Profile Setup screen.
+
+Q: Why did we put sparse: true alongside unique: true on username?
+A: New users sign up with only a phone number, so username is initially undefined. Without sparse: true, MongoDB treats missing usernames as duplicates and blocks the second user from signing up. sparse: true enforces uniqueness only on documents that actually have a username.
+
+
+3. JWT & httpOnly Cookies
+-------------------------
+
+Q: What packages did we install in Phase 2 and why?
+A:
+- jsonwebtoken: signs and verifies tamper-proof JWT tokens ({ userId, phone }).
+- cookie-parser: Express middleware that parses incoming Cookie headers into req.cookies.
+- cookie: parses raw Cookie strings (parseCookie) inside Socket.IO handshakes where Express middleware does not run.
+
+Q: Why store the JWT in an httpOnly cookie instead of localStorage?
+A: JavaScript running in the browser (including malicious XSS scripts) cannot read an httpOnly cookie. The browser attaches it automatically to every HTTP request and WebSocket handshake (when credentials: true is enabled in CORS).
+
+Q: If we have GET /api/auth/me, why does POST /api/auth/verify-otp still return user and isNew?
+A:
+- verify-otp returns { user, isNew } to avoid an extra network round-trip right after login.
+- GET /api/auth/me is used on page refresh (F5): React memory resets to null, but the httpOnly cookie survives — calling /me restores the logged-in user (200) or redirects to Login (401).
+
+
+4. Express Auth vs Socket.IO Auth
+---------------------------------
+
+Q: How is Socket.IO authentication different from Express authentication?
+A:
+- Express (HTTP is stateless): authMiddleware runs on EVERY single API request and attaches req.user.
+- Socket.IO (WebSocket is stateful): io.use((socket, next) => ...) runs ONCE during the initial handshake, verifies the JWT from parseCookie(socket.handshake.headers.cookie), and attaches socket.user for the entire lifetime of the connection.
+
+Q: Why did we call socket.join("user:" + socket.user.userId) on connect?
+A: A Socket.IO Room is a named group of sockets. When one user opens 3 tabs/devices, all 3 sockets join "user:<userId>". Delivering a message via io.to("user:" + bobId).emit("message:new", msg) automatically syncs all of Bob's devices at once.
+
+Q: What is the difference between parseCookie and parseSetCookie in cookie v2?
+A:
+- parseCookie parses the client's Cookie request header ("token=abc") into { token: "abc" }.
+- parseSetCookie parses a server's Set-Cookie response header into { name, value } — using it on incoming headers breaks cookies.token!
+
+
+5. Interview-Style Questions (Phase 2)
+--------------------------------------
+
+Q1 (Interview): What happens if an attacker intercepts or edits a JWT payload to change userId to another user?
+A: jwt.verify(token, JWT_SECRET) recalculates the cryptographic signature using the server's private JWT_SECRET. Because the attacker does not have JWT_SECRET, the signature will not match and jwt.verify throws an error, blocking the request (401) or socket (connect_error).
+
+Q2 (Interview): Why is a JWT alone hard to revoke immediately (e.g. if a user clicks "Log out from all devices")?
+A: JWTs are stateless — any unexpired token with a valid signature is accepted until exp passes. To support instant revocation in production, you either keep short-lived access tokens + refresh tokens, or store a token/session blacklist or active session ID in Redis and check it during auth.
+
+Q3 (Interview): How would you prevent OTP spam / brute-force attacks in production?
+A: Using Redis counters with TTL:
+- Rate-limit request-otp (e.g. INCR otp:req:<phone> with EX 900, max 3 requests per 15 min).
+- Limit wrong guesses on verify-otp (e.g. max 5 wrong attempts, then delete the OTP and lock briefly).
+
+Q4 (Interview): If a user logs out via POST /api/auth/logout (clearing the cookie), what happens to their already-open WebSocket?
+A: Clearing the HTTP cookie does NOT automatically close an already-connected WebSocket because io.use() only ran at handshake time! In production, the logout handler (or client) must also disconnect the socket (e.g. io.in("user:" + userId).disconnectSockets(true)).
+
+Q5 (Interview): Why must cors have BOTH a specific origin (not "*") AND credentials: true when using cookie auth?
+A: Browser security rules forbid Access-Control-Allow-Origin: * whenever credentials (cookies) are included. You must explicitly whitelist the frontend origin (http://localhost:5173) and set credentials: true on both server and client.
+
+
+
