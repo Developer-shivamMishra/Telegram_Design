@@ -2,13 +2,27 @@ import React from "react";
 import { useState } from "react";
 import { socket } from "./config/socket";
 import { useEffect } from "react";
+import { api } from "./config/api";
+import Login from "./components/Login";
 
 const App = () => {
+  const [user, setUser] = useState(null);
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [connectId, setConnectId] = useState(false);
   const [socketId, setSocketId] = useState("");
   const [reply, setReply] = useState(null);
 
   useEffect(() => {
+    api
+      .get("/auth/me")
+      .then((res) => setUser(res.data.user))
+      .catch((err) => setUser(null))
+      .finally(() => setCheckingAuth(false));
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+
     const onConnect = () => {
       setConnectId(true);
       setSocketId(socket.id);
@@ -27,7 +41,7 @@ const App = () => {
       socket.off("disconnect", onDisconnect);
       socket.disconnect();
     };
-  }, []);
+  }, [user]);
 
   const handlePing = () => {
     socket.emit(
@@ -38,11 +52,23 @@ const App = () => {
       },
     );
   };
+  if (checkingAuth) {
+    return (
+      <div className="min-h-screen bg-[#0e1621] text-[#708499] flex items-center justify-center">
+        Loading...
+      </div>
+    );
+  }
+  if (!user) {
+    return <Login onLogin={setUser} />;
+  }
 
   return (
     <div className="min-h-screen bg-[#0e1621] text-white flex items-center justify-center p-4">
       <div className="bg-[#17212b] rounded-2xl p-6 w-full max-w-md space-y-4 shadow-lg">
-        <h1 className="text-xl font-semibold">Telegram Clone — Socket Test</h1>
+        <div className="flex items-center justify-between">
+          <h1 className="text-xl font-semibold">Logged in as {user.phone}</h1>
+        </div>
 
         <div className="flex items-center gap-2 text-sm">
           <span
