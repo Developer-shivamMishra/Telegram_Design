@@ -234,8 +234,52 @@ A: Using Redis counters with TTL:
 Q4 (Interview): If a user logs out via POST /api/auth/logout (clearing the cookie), what happens to their already-open WebSocket?
 A: Clearing the HTTP cookie does NOT automatically close an already-connected WebSocket because io.use() only ran at handshake time! In production, the logout handler (or client) must also disconnect the socket (e.g. io.in("user:" + userId).disconnectSockets(true)).
 
-Q5 (Interview): Why must cors have BOTH a specific origin (not "*") AND credentials: true when using cookie auth?
+Q5 (Interview): Why must CORS have BOTH a specific origin (not "*") AND credentials: true when using cookie auth?
 A: Browser security rules forbid Access-Control-Allow-Origin: * whenever credentials (cookies) are included. You must explicitly whitelist the frontend origin (http://localhost:5173) and set credentials: true on both server and client.
+
+
+6. Phase 2 Frontend — React Login UI, Cookies & Conditional Socket.IO
+---------------------------------------------------------------------
+
+Q: Why did we create client/src/config/api.js with axios.create({ baseURL, withCredentials: true })?
+A: Creating one shared Axios instance avoids repeating the server URL and ensures EVERY HTTP request automatically sends and saves httpOnly cookies (withCredentials: true).
+
+Q: Why did client/src/config/socket.js ALSO need withCredentials: true?
+A: By default, cross-origin WebSocket handshakes (localhost:5173 -> localhost:3000) do NOT attach browser cookies. Adding withCredentials: true makes the browser automatically send the httpOnly token cookie during the Socket.IO handshake so io.use(...) can verify it.
+
+Q: Why does App.jsx have TWO separate useEffect hooks instead of one?
+A:
+- Effect 1 ([]): runs ONCE on page load / F5 refresh -> calls GET /api/auth/me to restore the logged-in user from the httpOnly cookie.
+- Effect 2 ([user]): watches the user state like an automatic light switch:
+  1. When user is null -> "if (!user) return;" exits early (never opens an unauthenticated socket).
+  2. When user logs in -> registers connect/disconnect listeners and calls socket.connect().
+  3. When user logs out -> cleanup "return () => { socket.off(...); socket.disconnect(); }" closes the socket cleanly.
+
+Q: Why do we have a checkingAuth loading state before showing <Login />?
+A: On page refresh (F5), user starts as null while GET /api/auth/me is still in flight (~50ms). Without checkingAuth, an already-logged-in user would briefly see the Login screen flash before jumping back into the app.
+
+Q: How does Login.jsx pass the logged-in user back to App.jsx?
+A: Lifting state up — App.jsx owns [user, setUser] and passes onLogin={setUser} as a prop to <Login />. When verify-otp returns 200, Login calls onLogin(res.data.user), which updates user in App and automatically triggers Effect 2 to connect Socket.IO.
+
+Q: Why did forgetting "(e)" in handleVerifyOtp cause the whole page to reload?
+A: Without the event parameter "e", e.preventDefault() crashed before cancelling the browser's default HTML <form> submit behavior, so the browser refreshed the entire page back to step "phone".
+
+
+7. Interview-Style Questions (Phase 2 Frontend)
+-----------------------------------------------
+
+Q6 (Interview): Why is a 401 response on GET /api/auth/me on initial page load NOT a bug?
+A: Because browser JavaScript cannot read an httpOnly cookie (that's the security feature!), React has NO way to check if you're logged in without asking the server. Calling /api/auth/me on boot and receiving 401 simply tells React "no valid session cookie -> render Login".
+
+Q7 (Interview): What happens if you forget "return" before <Login /> in "if (!user) { <Login /> }"?
+A: JavaScript creates the JSX element and throws it away, then keeps executing the rest of the component — crashing on the next line that reads user.phone when user is null!
+
+Q8 (Interview): What is a CORS preflight request (OPTIONS), and why did POST /api/auth/request-otp trigger one while a simple GET might not?
+A: Sending JSON (Content-Type: application/json) or credentials across origins makes the browser first send an automatic HTTP OPTIONS "preflight" request asking the server "are you okay with origin http://localhost:5173 sending JSON + cookies?". If Express doesn't have cors({ origin, credentials: true }) mounted, the preflight fails and the browser blocks the real POST request.
+
+Q9 (Interview): Why should socket.connect() only run AFTER user state is set, not at app startup?
+A: Connecting before login fails io.use() with Authentication token required and wastes reconnect loops. Tying socket lifecycle to useEffect([user]) guarantees the WebSocket only exists while a verified session cookie exists, and automatically tears down on logout.
+
 
 
 
