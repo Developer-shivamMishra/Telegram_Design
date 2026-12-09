@@ -8,6 +8,9 @@ const ConnectDB = require('./src/config/db');
 const { ConnectRedis } = require("./src/config/redis")
 const http = require("http")
 const { Server } = require("socket.io");
+const MembershipModel = require('./src/models/membershipModel');
+const MessageModel = require('./src/models/messageModel');
+const ChatModel = require('./src/models/chatModel');
 
 const httpServer = http.createServer(app)
 
@@ -20,6 +23,47 @@ const io = new Server(httpServer, {
 io.on('connection', (socket) => {
     console.log("socket connected", socket.id);
 
+    socket.on("message:send",async ({chatId,text},ack) => {
+        try {
+            const senderId= socket.user.userId;
+            const  cleanText  = text.trim()
+
+            if(!chatId || !cleanText){
+                return  ack?.({ok:false,error:"chatId  and text are required"})
+            }
+            
+            const  members = await MembershipModel.find({chat:chatId})
+
+            const isMember = members.some((m)=>m.user.toString() === senderId)
+
+            if(!isMember){
+                return ack?.({ok:false,error:"not a member of this chat"})
+            }
+
+            const  message = await MessageModel.create({
+                chat:chatId,
+                sender:senderId,
+                text:cleanText,
+                type:"text"
+            })
+
+            await ChatModel.findByIdAndUpdate(chatId,{
+                lastMessage:{
+                    text:cleanText,
+                    sender:senderId,
+                    createdAt:message.createdAt
+                }
+            })
+
+            for(const member of members){
+                io.to(`user:${member.user.toString()}`).emit("message:new",message)
+            }
+            ack?.({ok:true,message})
+        } catch (error) {
+            console.error("message:send error:", error.message);
+            ack?.({ ok: false, error: "Failed to send message" });
+        }
+    })
 
     socket.on("ping:server", (payload, ack) => {
         console.log("reveived ping:", payload);
