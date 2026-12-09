@@ -5,6 +5,7 @@ const cookieParser = require('cookie-parser')
 const { default: mongoose } = require("mongoose");
 const { redisClient } = require("./config/redis");
 const authRouter = require("./routes/auth.routes");
+const chatRouter = require("./routes/chat.routes");
 
 app.use(cors({
     origin: process.env.CLIENT_ORIGIN || "http://localhost:5173",
@@ -26,5 +27,6 @@ app.get('/api/health', (req, res) => {
 })
 
 app.use("/api/auth", authRouter)
+app.use("/api/chats",chatRouter)
 
 module.exports = app;

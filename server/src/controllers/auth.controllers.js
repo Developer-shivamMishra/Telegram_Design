@@ -102,4 +102,30 @@ const logout = async (req, res) => {
     })
 }
 
-module.exports = { requestOtp, verifyOtp, logout, getUser }
+const updateProfile = async (req,res) => {
+   try {
+     const name= req.body.name?.trim();
+    if(!name){
+        return res.status(400).json({
+            sucess:false,
+            message:"name  is required"
+        })
+    }
+
+    const user = await UserModel.findByIdAndUpdate(
+        req.user.userId,
+        {name},
+        {new:true}
+
+    )
+
+    return res.status(200).json({
+        sucess:true,
+        user
+    })
+   } catch (error) {
+    console.error("updateProfile error:", error.message);
+    return res.status(500).json({ error: "Internal server error" });
+   }
+}
+module.exports = { requestOtp, verifyOtp, logout, getUser,updateProfile }
